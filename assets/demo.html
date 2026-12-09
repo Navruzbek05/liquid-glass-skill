@@ -1,0 +1,193 @@
+<!doctype html>
+<!-- Liquid Glass, no build, no dependencies. Reference for the liquid-glass skill.
+     Algorithm ported from glisse (MIT, Kelvin Zhang): https://github.com/0kzh/glisse
+     Chromium refracts the live backdrop; other browsers fall back to blur + lit rim. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquid Glass demo</title>
+<style>
+:root {
+  --lg-foreground: rgb(0 0 0 / .88);
+  --lg-glass: rgb(255 255 255 / .6);
+  --lg-edge: rgb(0 0 0 / .08);
+  --lg-drop: rgb(0 0 0 / .06);
+  --lg-selection: rgb(0 0 0 / .1);
+  --lg-surface: rgb(250 250 252 / .86);
+  --lg-track: rgb(59 59 66 / .3);
+  --lg-on: #34c759;
+  --lg-ring: rgb(0 0 0 / .4);
+}
+[data-theme="dark"] {
+  --lg-foreground: #fff;
+  --lg-glass: rgb(40 40 40 / .62);
+  --lg-edge: rgb(255 255 255 / .08);
+  --lg-drop: transparent;
+  --lg-selection: rgb(255 255 255 / .145);
+  --lg-surface: rgb(28 28 31 / .86);
+  --lg-track: rgb(235 235 245 / .3);
+  --lg-on: #30d158;
+  --lg-ring: rgb(255 255 255 / .5);
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.2 system-ui, sans-serif; color: var(--lg-foreground); }
+
+/* A busy backdrop: refraction is only visible over detail. */
+.stage {
+  position: relative; min-height: 100vh; overflow: hidden;
+  background:
+    repeating-linear-gradient(90deg, #fff3 0 2px, transparent 2px 28px),
+    radial-gradient(circle at 20% 25%, #ff7a59, transparent 38%),
+    radial-gradient(circle at 80% 30%, #3b82f6, transparent 40%),
+    radial-gradient(circle at 55% 85%, #22c55e, transparent 42%),
+    #1e1b4b;
+}
+.stage h1 {
+  position: absolute; inset: 14% 0 auto; margin: 0; text-align: center;
+  font: 800 clamp(48px, 12vw, 150px)/1 system-ui, sans-serif; letter-spacing: -.04em; color: #fff;
+}
+
+/* The glass. Everything optical is set by glass() below; this is the frame. */
+.glass {
+  position: absolute;
+  background-color: var(--lg-glass);
+  background-image: var(--lg-rim, none);        /* lit rim, canvas-drawn */
+  background-size: 100% 100%;
+  -webkit-backdrop-filter: blur(var(--lg-blur, 3px)) var(--lg-filter, saturate(1.5));
+  backdrop-filter: blur(var(--lg-blur, 3px)) var(--lg-filter, saturate(1.5));
+  box-shadow: inset 0 0 0 .5px var(--lg-edge), 0 1px 3px var(--lg-drop);
+}
+.glass[data-rim] { box-shadow: 0 1px 3px var(--lg-drop); }
+
+.lens { left: calc(50% - 105px); top: 38%; width: 210px; height: 150px; border-radius: 75px; cursor: grab; touch-action: none; --lg-blur: 0px; background-color: transparent; }
+.tabs { left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border-radius: 32px; }
+.tabs button { all: unset; cursor: pointer; padding: 10px 18px; border-radius: 28px; font-size: 14px; }
+.tabs button[aria-selected="true"] { background: var(--lg-selection); }
+.tabs button:focus-visible, .switch:focus-visible, .btn:focus-visible { outline: 2px solid var(--lg-ring); outline-offset: 2px; }
+.btn { border: 0; font: inherit; color: inherit; cursor: pointer; right: 24px; top: 24px; height: 40px; padding: 0 18px; border-radius: 20px; }
+.switch { all: unset; cursor: pointer; position: absolute; left: 24px; top: 24px; width: 64px; height: 28px; border-radius: 14px; background: var(--lg-track); transition: background .25s; }
+.switch[aria-checked="true"] { background: var(--lg-on); }
+.switch .glass { top: -5px; left: -2px; width: 40px; height: 38px; border-radius: 19px; transition: transform .35s cubic-bezier(.3, 1.5, .5, 1); }
+.switch[aria-checked="true"] .glass { transform: translateX(28px); }
+
+/* Accessibility fallback: no transparency effects when the user asks for none. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass { background-color: var(--lg-surface) !important; background-image: none !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-reduced-motion: reduce) { .switch, .switch .glass { transition: none; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs"></defs></svg>
+
+<main class="stage">
+  <h1>Liquid Glass</h1>
+
+  <button class="switch" role="switch" aria-checked="true" aria-label="Wi-Fi"><span class="glass"></span></button>
+  <button class="glass btn" id="theme">Dark / Light</button>
+  <div class="glass lens" aria-label="Draggable lens"></div>
+  <nav class="glass tabs" role="tablist" aria-label="Library">
+    <button role="tab" aria-selected="false">Home</button>
+    <button role="tab" aria-selected="false">Browse</button>
+    <button role="tab" aria-selected="true">Radio</button>
+    <button role="tab" aria-selected="false">Library</button>
+  </nav>
+</main>
+
+<script>
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// Only Chromium applies SVG filters to the live backdrop (same test as glisse).
+const REFRACTS = /Chrom(?:e|ium)\//.test(navigator.userAgent);
+
+// Rim profile: a squircle bezel refracted by Snell's law, air -> glass (n = 1.5).
+// Returns how far a ray shifts at 128 depths across the bezel. Source: kube.io/blog/liquid-glass-css-svg
+function profile(bezel, thickness) {
+  const samples = new Float32Array(128); let maximum = 0;
+  for (let i = 0; i < 128; i++) {
+    const t = Math.max(0.001, i / 127);
+    const surface = (1 - (1 - t) ** 4) ** 0.25;
+    const incident = Math.atan((1 - t) ** 3 / surface ** 3);
+    const refracted = Math.asin(Math.sin(incident) / 1.5);
+    samples[i] = Math.tan(incident - refracted) * (thickness + surface * bezel);
+    maximum = Math.max(maximum, samples[i]);
+  }
+  return { samples, maximum };
+}
+
+// Two canvases -> two data URLs: a displacement field (R,G = x,y push, 128 = none)
+// and a lit-rim highlight (white, light from the top left).
+function maps(w, h, radius, bezel, thickness) {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  const { samples, maximum } = profile(bezel, thickness);
+  const c = document.createElement('canvas'); c.width = Math.ceil(w * d); c.height = Math.ceil(h * d);
+  const ctx = c.getContext('2d');
+  const field = ctx.createImageData(c.width, c.height), shine = ctx.createImageData(c.width, c.height);
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    const px = (x + .5) * w / c.width - w / 2, py = (y + .5) * h / c.height - h / 2;
+    const qx = Math.abs(px) - (w / 2 - radius), qy = Math.abs(py) - (h / 2 - radius);
+    const ox = Math.max(qx, 0), oy = Math.max(qy, 0), len = Math.hypot(ox, oy);
+    const dist = radius - (len + Math.min(Math.max(qx, qy), 0));      // px inside the edge
+    const nx = len > 0 ? ox / len * Math.sign(px) : qx > qy ? Math.sign(px) : 0;
+    const ny = len > 0 ? oy / len * Math.sign(py) : qx > qy ? 0 : Math.sign(py);
+    let shift = 0;
+    if (dist >= 0 && dist < bezel) {
+      const s = dist / bezel * 127, lo = Math.floor(s);
+      shift = samples[lo] + (samples[Math.min(lo + 1, 127)] - samples[lo]) * (s - lo);
+    }
+    const i = (y * c.width + x) * 4;
+    field.data.set([Math.round(127.5 + nx * shift / maximum * 127.5), Math.round(127.5 + ny * shift / maximum * 127.5), 128, 255], i);
+    const light = -(nx + ny) * Math.SQRT1_2, glint = Math.max(light, 0) ** 3, reflected = Math.max(-light, 0) ** 3;
+    let a = 0;
+    if (dist >= 0) a = Math.max(...[.18, .42, .66].map(m => Math.exp(-(((dist - m) / .22) ** 2)))) * (.06 + .8 * glint + .35 * reflected) * .85;
+    shine.data.set([255, 255, 255, Math.round(clamp(a, 0, 1) * 255)], i);
+  }
+  ctx.putImageData(field, 0, 0); const displacement = c.toDataURL();
+  ctx.putImageData(shine, 0, 0);  const highlight = c.toDataURL();
+  return { displacement, highlight, scale: maximum * 2 };
+}
+
+let ids = 0;
+// Makes `el` glass: lit rim everywhere, live refraction in Chromium.
+// opts.bezel = width of the bending rim in px (default 12% of the short side, 4-10px).
+function glass(el, opts = {}) {
+  const w = el.offsetWidth, h = el.offsetHeight, short = Math.min(w, h);
+  const radius = Math.min(w / 2, h / 2, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
+  const bezel = opts.bezel ?? clamp(short * .12, 4, 10), thickness = clamp(short * .2, 8, 24);
+  const { displacement, highlight, scale } = maps(w, h, radius, bezel, thickness);
+  el.style.setProperty('--lg-rim', `url(${highlight})`); el.setAttribute('data-rim', '');
+  if (!REFRACTS) return;
+  const id = 'lg-' + ids++, box = `x="0" y="0" width="${w}" height="${h}"`;
+  const ray = (n, f, row) => `<feDisplacementMap in="SourceGraphic" in2="field" scale="${scale * f}" xChannelSelector="R" yChannelSelector="G" result="${n}-ray"/>
+    <feColorMatrix in="${n}-ray" type="matrix" values="${row}" result="${n}"/>`;
+  // Chromatic dispersion: red bends 3.5% more than green, blue 3.5% less.
+  document.getElementById('defs').insertAdjacentHTML('beforeend', `
+    <filter id="${id}" ${box} filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage href="${displacement}" ${box} preserveAspectRatio="none" result="field"/>
+      ${ray('r', 1.035, '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0')}
+      ${ray('g', 1,     '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0')}
+      ${ray('b', .965,  '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0')}
+      <feComposite in="r" in2="g" operator="arithmetic" k2="1" k3="1" result="rg"/>
+      <feComposite in="rg" in2="b" operator="arithmetic" k2="1" k3="1"/>
+    </filter>`);
+  el.style.setProperty('--lg-filter', `url(#${id}) saturate(1.5)`);
+}
+
+document.querySelectorAll('.glass').forEach(el => glass(el, el.classList.contains('lens') ? { bezel: 38 } : {}));
+
+// Behaviour: theme, switch, tabs, draggable lens.
+document.getElementById('theme').onclick = () => {
+  const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+};
+const sw = document.querySelector('.switch');
+sw.onclick = () => sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true');
+const tabs = [...document.querySelectorAll('[role=tab]')];
+tabs.forEach(t => t.onclick = () => tabs.forEach(o => o.setAttribute('aria-selected', o === t)));
+
+const lens = document.querySelector('.lens'); let grab;
+lens.onpointerdown = e => { grab = [e.clientX - lens.offsetLeft, e.clientY - lens.offsetTop]; lens.setPointerCapture(e.pointerId); lens.style.cursor = 'grabbing'; };
+lens.onpointermove = e => { if (grab) { lens.style.left = e.clientX - grab[0] + 'px'; lens.style.top = e.clientY - grab[1] + 'px'; } };
+lens.onpointerup = () => { grab = null; lens.style.cursor = 'grab'; };
+</script>
+</body>
+</html>
