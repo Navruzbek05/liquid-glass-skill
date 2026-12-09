@@ -12,7 +12,7 @@ Build Apple iOS 26 "Liquid Glass" UI for the web, with real refraction, chromati
 
 ## Лицензия
 
-MIT, см. `LICENSE`.
+MIT, см. `LICENSE`. Уведомление о стороннем проекте glisse: `NOTICE`.
 
 ## Автор
 

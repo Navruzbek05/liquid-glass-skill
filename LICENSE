@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-party notice. The references of this skill describe the API of the glisse library (https://github.com/0kzh/glisse), distributed under the MIT License:
-
-Copyright (c) 2026 Kelvin Zhang
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of glisse and associated documentation files, to deal in it without restriction, subject to the same conditions and disclaimer as above.
